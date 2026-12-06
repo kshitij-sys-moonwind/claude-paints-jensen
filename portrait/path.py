@@ -1,6 +1,7 @@
-"""Map the archived plan into a locally taught 136 × 108 mm drawing rectangle."""
+"""Map artwork into a locally taught 136 × 108 mm drawing rectangle."""
 import json
 from importlib.resources import files
+from pathlib import Path
 import numpy as np
 from .model import forward, inverse, LIMITS
 
@@ -10,7 +11,44 @@ LIFT = 8.
 HOME = np.array([0.,0.,1.])
 
 
-def strokes():
+def image_scale(size):
+    """Millimetres per pixel when fitting the full image with a 5 mm margin."""
+    return np.min((SIZE - 10) / (np.asarray(size) - 1))
+
+
+def image_strokes(plan_path):
+    plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+    if not isinstance(plan, dict) or plan.get('version') != 1:
+        raise ValueError('expected a version 1 image stroke plan')
+    size = plan.get('image_size')
+    if not isinstance(size, list) or len(size) != 2 or any(type(v) is not int or v < 2 for v in size):
+        raise ValueError('image_size must contain width and height in pixels, both at least 2')
+    records = plan.get('strokes')
+    if not isinstance(records, list) or not records:
+        raise ValueError('the image plan contains no strokes')
+    extent = np.array(size) - 1
+    scale = image_scale(size)
+    result = []
+    for index, record in enumerate(records):
+        if (not isinstance(record, dict) or record.get('color') not in COLORS
+                or not isinstance(record.get('label'), str)):
+            raise ValueError(f'invalid marker or label for stroke {index}')
+        try:
+            points = np.asarray(record.get('points'), dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f'invalid points for stroke {index}') from exc
+        if (points.ndim != 2 or points.shape[1] != 2 or len(points) < 2
+                or not np.isfinite(points).all() or np.any(points < 0) or np.any(points > extent)
+                or not np.any(points != points[0])):
+            raise ValueError(f'stroke {index} needs a drawable path inside the image')
+        page_xy = .5 + (points - extent / 2) * scale / SIZE
+        result.append((record['color'], record['label'], page_xy))
+    return result
+
+
+def strokes(plan_path=None):
+    if plan_path is not None:
+        return image_strokes(plan_path)
     raw = json.loads(files('portrait').joinpath('strokes.json').read_text())
     paths = [np.array(s['points'],float)*[.9,1.] for s in raw]
     all_xy = np.concatenate(paths)
@@ -91,11 +129,11 @@ def trajectory(selected,grid,air=False):
     return q,uvh,np.array(marks),np.array(ids)
 
 
-def selection(color,start,count,swatch=False):
+def selection(color,start,count,swatch=False,plan_path=None):
     if color not in COLORS: raise ValueError('unknown marker')
     if swatch:
         return [(color,'registration dash',np.array([[.46,.50],[.54,.50]]))]
-    stage=[s for s in strokes() if s[0]==color]
+    stage=[s for s in strokes(plan_path) if s[0]==color]
     if start<0 or count<1 or start+count>len(stage):
         raise ValueError(f'{color} has {len(stage)} strokes; start is zero-based and count must fit')
     return stage[start:start+count]

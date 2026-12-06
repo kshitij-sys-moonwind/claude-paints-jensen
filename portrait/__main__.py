@@ -19,23 +19,42 @@ def template(path):
 def main():
     cli=argparse.ArgumentParser(prog='python -m portrait')
     sub=cli.add_subparsers(dest='command',required=True)
+    sketch = sub.add_parser('sketch', help='turn a photograph into black pen strokes')
+    sketch.add_argument('image', type=Path, help='source JPEG, PNG or WebP')
+    sketch.add_argument('--method', choices=('codex', 'openai', 'line-art'), default='codex',
+                        help='use signed-in Codex (default), use the Images API, or trace existing ink')
+    sketch.add_argument('--simulate', action='store_true', help='replay the resulting strokes in the SO-101 simulator')
+    sketch.add_argument('--out', type=Path, default=Path('out/sketch'), help='directory for sketch.png and strokes.json')
     sim=sub.add_parser('sim',help='replay all strokes on the MuJoCo follower');sim.add_argument('--out',default='out/sim')
+    plan_help = 'strokes.json from the sketch command (default: the Jensen portrait)'
+    sim.add_argument('--plan', type=Path, help=plan_help)
     guide=sub.add_parser('template',help='write printable registration sheet');guide.add_argument('--out',default='out/registration.svg')
     for name in ('teach','run','release'):
         p=sub.add_parser(name)
         p.add_argument('--id',required=True);p.add_argument('--port',required=name!='run')
+        p.add_argument('--no-gripper', dest='use_gripper', action='store_false', default=None,
+                       help='force five-motor mode (default comes from portrait/hardware.toml)')
+        p.add_argument('--calibration-dir', type=Path,
+                       help='directory containing the LeRobot motor calibration for this robot ID')
         if name!='release':p.add_argument('--color',required=True,choices=COLORS)
         if name=='release':p.add_argument('--supported',action='store_true')
         if name=='run':
+            p.add_argument('--plan', type=Path, help=plan_help)
             p.add_argument('--mode',required=True,choices=['air','swatch','draw'])
             p.add_argument('--start',type=int,default=0);p.add_argument('--count',type=int,default=1)
             p.add_argument('--execute',action='store_true')
     args=cli.parse_args()
     try:
-        if args.command=='template':template(args.out)
+        if args.command=='sketch':
+            from .sketch import prepare
+            prepare(args.image, args.out, args.method)
+            if args.simulate:
+                from .sim import run
+                run(args.out / 'sim', args.out / 'strokes.json')
+        elif args.command=='template':template(args.out)
         elif args.command=='sim':
             from .sim import run
-            run(args.out)
+            run(args.out, args.plan)
         else:
             from . import hardware
             {'teach':hardware.teach,'run':hardware.run,'release':hardware.release}[args.command](args)

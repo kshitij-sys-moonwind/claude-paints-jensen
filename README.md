@@ -10,6 +10,42 @@ Give Claude Code an SO-101 follower, four markers, and a sheet of paper. The arm
 
 [Try it in simulation](#draw-it-in-simulation) with just a computer, or use the shopping list below to draw it on paper.
 
+## Draw a picture of your own
+
+### Photo to simulated drawing with your ChatGPT sign-in
+
+From this checkout, run the following PowerShell command with a JPEG (including JFIF), PNG or WebP. By default the app attaches the photo to your signed-in Codex CLI, asks its image generator for a black-ink sketch, traces the generated lines and replays the pen movements on the simulated SO-101.
+
+```powershell
+.\.venv\Scripts\python.exe -m portrait sketch "assets/drawing-desk.jpg" --simulate --out out/my-picture
+```
+
+This uses your Codex image-generation allowance. On a new machine, install the Codex CLI and run `codex login`. Choose **Sign in with ChatGPT**, then use **Continue with Google** if that is how you registered. [Codex authentication](https://learn.chatgpt.com/docs/auth) · [Image generation](https://learn.chatgpt.com/docs/image-generation)
+
+Open `out/my-picture/generated.png` for the generated artwork and `out/my-picture/sim/replay.gif` to watch the pen. To draw the same plan on paper, pass `--plan out/my-picture/strokes.json` to the [hardware rehearsal and drawing commands](docs/hardware.md#for-a-generated-sketch).
+
+### Other sketch methods
+
+To use the OpenAI Images API directly, select `--method openai`. It uses `gpt-image-2` at medium quality. Set `OPENAI_API_KEY` in your environment before running the edit. Each edit uses your OpenAI API billing. [OpenAI image editing guide](https://developers.openai.com/api/docs/guides/image-generation)
+
+```powershell
+python -m pip install -e ".[openai]"
+python -m portrait sketch "assets/drawing-desk.jpg" --method openai --out out/ink
+python -m portrait sim --plan out/ink/strokes.json --out out/ink/sim
+```
+
+Inspect `out/ink/generated.png` for the model's interpretation and `out/ink/sim/portrait.png` for the simulated pen drawing. To reuse a generated PNG or a hand-drawn outline, run `python -m portrait sketch out/ink/generated.png --method line-art --out out/retraced`. This step runs locally and traces the center of each ink line.
+
+The tracer drops paths shorter than 1.5 mm on paper and simplifies the remaining lines. It orders the strokes by the distance the raised pen must travel. The planner fits the whole sketch inside the 136 × 108 mm teaching rectangle with at least 5 mm of margin on each side. It preserves the sketch's proportions and orientation. All generated strokes use the black marker.
+
+For paper, install the hardware dependencies and teach the black pen on your board using the [hardware guide](docs/hardware.md). Use the **same stroke file** for rehearsal and drawing. With the `wrist_pen` profile taught, this command previews the first stroke's route offline.
+
+```powershell
+python -m portrait run --plan out/my-picture/strokes.json --id wrist_pen --color black --mode air --count 1
+```
+
+At the desk, follow the [air rehearsal, scrap dash and first-stroke instructions](docs/hardware.md#rehearse-and-check-ink). Pass `--plan out/my-picture/strokes.json` to every air and draw command for this picture. The sketch command prints the number of strokes. Use that count to choose batches, starting at index zero.
+
 ## Get the code
 
 Install Git and Python 3.12, then open a terminal and run the two commands below. To follow the guided setup, install [Claude Code](https://code.claude.com/docs/en/quickstart) and start it with `claude` in the project folder.

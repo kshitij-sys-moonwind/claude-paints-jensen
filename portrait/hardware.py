@@ -2,8 +2,10 @@
 import hashlib
 import json
 import time
+import tomllib
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, fields
+from importlib.resources import files
 from pathlib import Path
 import numpy as np
 from .model import JOINTS
@@ -13,10 +15,24 @@ ARM=list(JOINTS)
 
 
 @contextmanager
-def connection(port,robot_id):
+def connection(port, robot_id, *, use_gripper=None, calibration_dir=None):
     from lerobot.robots.so_follower import SO101Follower,SO101FollowerConfig
-    robot=SO101Follower(SO101FollowerConfig(port=port,id=robot_id,use_degrees=True,cameras={}))
-    if not set(ARM+['gripper'])==set(robot.calibration):
+    if use_gripper is None:
+        with files('portrait').joinpath('hardware.toml').open('rb') as settings:
+            use_gripper = tomllib.load(settings)['tool']['use_gripper']
+    if not isinstance(use_gripper, bool):
+        raise ValueError('use_gripper must be a TOML boolean')
+    config = SO101FollowerConfig(port=port, id=robot_id, calibration_dir=calibration_dir,
+                                 use_degrees=True, cameras={})
+    if 'use_gripper' in {field.name for field in fields(config)}:
+        config.use_gripper = use_gripper
+    elif not use_gripper:
+        raise ValueError('five-motor mode requires a LeRobot checkout with SO101FollowerConfig.use_gripper')
+    robot = SO101Follower(config)
+    expected_motors = set(ARM) if not use_gripper else {*ARM, 'gripper'}
+    if set(robot.bus.motors) != expected_motors:
+        raise ValueError('configured motors do not match the selected gripper setting')
+    if set(robot.calibration) != expected_motors:
         raise ValueError('calibrate this follower and reuse the same robot ID')
     bus=robot.bus
     try:
@@ -61,7 +77,7 @@ def teach(args):
     path=profile_path(args)
     if path.exists(): raise ValueError(f'{path} exists; move the old profile aside before teaching a new mount')
     path.parent.mkdir(parents=True,exist_ok=True)
-    with connection(args.port,args.id) as (bus,digest,limits):
+    with connection(args.port, args.id, use_gripper=args.use_gripper, calibration_dir=args.calibration_dir) as (bus,digest,limits):
         if any(torque(bus)): raise ValueError('support the arm, then use release before hand teaching')
         grid=np.empty((2,3,3,5))
         print('Support the arm. Keep the roll and nib inclination consistent. Follow the nine printed crosses.')
@@ -119,26 +135,30 @@ def run(args):
     record=json.loads(path.read_text())
     if (record['schema'],record['source'],record['id'],record['color'])!=(1,'hand-taught',args.id,args.color):
         raise ValueError('wrong arm or marker profile')
-    batch=selection(args.color,args.start,args.count,args.mode=='swatch')
+    plan_path = getattr(args, 'plan', None)
+    batch=selection(args.color,args.start,args.count,args.mode=='swatch',plan_path=plan_path)
     q,_,marks,ids=trajectory(batch,np.array(record['grid']),air=args.mode=='air')
     print(f'{len(batch)} strokes, {len(q)} joint targets. From R1C1 hover back to R1C1 hover.')
     print('Starting arm angles in degrees:', dict(zip(ARM, q[0].round(2).tolist())))
     if not args.execute:return
     if not args.port:raise ValueError('provide --port to execute')
-    with connection(args.port,args.id) as (bus,digest,limits):
+    with connection(args.port, args.id, use_gripper=args.use_gripper, calibration_dir=args.calibration_dir) as (bus,digest,limits):
         if record['calibration']!=digest or np.any(abs(q)>limits-.5):
             raise ValueError('motor calibration changed or route exceeds this arm’s calibrated range')
         folder=path.parent/'logs';folder.mkdir(exist_ok=True)
         logfile=folder/f'{time.time_ns()}-{args.color}-{args.mode}-{args.start}.jsonl'
         print('Motor log',logfile,flush=True)
         with logfile.open('x',buffering=1) as log:
-            log.write(json.dumps({'mode':args.mode,'colour':args.color,'start':args.start,'labels':[s[1] for s in batch]})+'\n')
+            header = {'mode':args.mode,'colour':args.color,'start':args.start,'labels':[s[1] for s in batch]}
+            if plan_path is not None and args.mode != 'swatch':
+                header['plan'] = str(plan_path)
+            log.write(json.dumps(header)+'\n')
             follow(bus,q,marks,ids,log)
             log.write('{"completed":true}\n')
 
 
 def release(args):
-    with connection(args.port,args.id) as (bus,_,__):
+    with connection(args.port, args.id, use_gripper=args.use_gripper, calibration_dir=args.calibration_dir) as (bus,_,__):
         if not args.supported: raise ValueError('physically support the arm first; then pass --supported')
         bus.disable_torque(ARM)
-        print('Five arm joints released. The gripper setting is untouched.')
+        print('Five arm joints released.')

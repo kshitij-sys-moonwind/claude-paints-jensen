@@ -1,0 +1,3 @@
+[tool]
+# The wrist-mounted pen uses the five arm motors (IDs 1 through 5).
+use_gripper = false

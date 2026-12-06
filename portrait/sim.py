@@ -1,6 +1,7 @@
 """Independent MuJoCo joint-chain and paper-contact replay. Runs without OpenGL."""
 import json
 from pathlib import Path
+from time import perf_counter
 from xml.etree.ElementTree import Element, SubElement, tostring
 import mujoco
 import numpy as np
@@ -34,10 +35,11 @@ def scene():
     return tostring(root,encoding='unicode')
 
 
-def run(directory):
+def run(directory,plan_path=None):
+    started = perf_counter()
     out=Path(directory)
     out.mkdir(parents=True,exist_ok=True)
-    plan=strokes()
+    plan=strokes(plan_path)
     q,_,mark,ids=trajectory(plan,virtual_grid())
     xml=scene()
     model=mujoco.MjModel.from_xml_string(xml)
@@ -61,11 +63,13 @@ def run(directory):
     for i in np.flatnonzero(mark & contact):
         draw.line([tuple(points[i-1]),tuple(points[i])],INK[plan[ids[i]][0]],width=6)
     im.save(out/'portrait.png')
+    drawing_wall_seconds = perf_counter() - started
     np.savez_compressed(out/'trajectory.npz',joint_degrees=q,paper_mm=xy,tip_mm=tip,contact=contact,
                         drawing=mark,stroke=ids)
     (out/'so101.xml').write_text(xml+'\n')
     stats={'strokes':len(plan),'per_colour':{c:sum(s[0]==c for s in plan) for c in INK},
            'joint_poses':len(q),'confirmed_ink_segments':int((mark&contact).sum()),
+           'wall_seconds_plan_to_drawing_png':drawing_wall_seconds,
            'max_model_disagreement_mm':float(residual.max())}
     (out/'report.json').write_text(json.dumps(stats,indent=2)+'\n')
     # A GIF uses the simulated nib path for ink and the five simulated joint angles for the side view.
