@@ -6,14 +6,19 @@ import numpy as np
 from .model import forward, inverse, LIMITS
 
 COLORS = ('black','green','gray','orange')
-SIZE = np.array([136.,108.])
+SIZE = np.array([136.,108.])  # Width and height of the taught grid, in millimetres.
+A6_MM = np.array([105., 148.])  # Portrait sheet centered on the middle teaching cross.
+MARGIN_MM = 5.
+PEN_WIDTH_MM = .85
+DRAWABLE_SPAN_MM = np.minimum(SIZE, A6_MM) - 2 * MARGIN_MM - PEN_WIDTH_MM
+VIRTUAL_CENTER_MM = np.array([285., -18., -22.])
 LIFT = 8.
 HOME = np.array([0.,0.,1.])
 
 
 def image_scale(size):
-    """Millimetres per pixel when fitting the full image with a 5 mm margin."""
-    return np.min((SIZE - 10) / (np.asarray(size) - 1))
+    """Fit the whole image uniformly inside both the A6 sheet and the taught grid."""
+    return np.min(DRAWABLE_SPAN_MM / (np.asarray(size) - 1))
 
 
 def image_strokes(plan_path):
@@ -53,7 +58,7 @@ def strokes(plan_path=None):
     paths = [np.array(s['points'],float)*[.9,1.] for s in raw]
     all_xy = np.concatenate(paths)
     lo,hi = all_xy.min(axis=0),all_xy.max(axis=0)
-    scale = np.min((SIZE-10)/(hi-lo))
+    scale = np.min(DRAWABLE_SPAN_MM/(hi-lo))
     return [(s['color'],s['label'],((xy-(lo+hi)/2)*scale+SIZE/2)/SIZE)
             for s,xy in zip(raw,paths)]
 
@@ -61,7 +66,7 @@ def strokes(plan_path=None):
 def virtual_grid():
     uvh = np.array([[u,v,h] for h in (0,1) for v in (0,.5,1) for u in (0,.5,1)])
     u,v,h = uvh.T
-    target = np.column_stack([285+(0.5-v)*SIZE[1],50-u*SIZE[0],-22+h*LIFT])
+    target = VIRTUAL_CENTER_MM + np.column_stack([(0.5-v)*SIZE[1], (0.5-u)*SIZE[0], h*LIFT])
     return inverse(target,np.tile([0.,-22.,45.,37.,0.],(18,1))).reshape(2,3,3,5)
 
 
@@ -105,6 +110,18 @@ def interpolate(grid, uvh):
     return total
 
 
+def check_a6_footprint(contact_grid, contact_points):
+    """Check planned ink against the sheet centered and aligned on the measured grid."""
+    across = contact_grid[1, 2] - contact_grid[1, 0]
+    across /= np.linalg.norm(across)
+    down = contact_grid[2, 1] - contact_grid[0, 1]
+    down -= np.dot(down, across) * across
+    down /= np.linalg.norm(down)
+    offsets = (contact_points - contact_grid[1, 1]) @ np.column_stack((across, down))
+    if np.any(np.abs(offsets) + PEN_WIDTH_MM / 2 > A6_MM / 2):
+        raise ValueError('planned ink crosses the A6 sheet edge on this grid; verify the teaching guide scale and poses')
+
+
 def trajectory(selected,grid,air=False):
     grid=check_grid(grid)
     xyz_grid=forward(grid.reshape(-1,5)).reshape(2,3,3,3)
@@ -123,7 +140,15 @@ def trajectory(selected,grid,air=False):
         segment(np.r_[xy[-1],1.],False,i)
     segment(HOME,False,-1)
     uvh=np.asarray(pts)
-    q=inverse(interpolate(xyz_grid,uvh),interpolate(grid,uvh))
+    targets=interpolate(xyz_grid,uvh)
+    at_paper = uvh[:, 2] == low
+    contact_points = targets[at_paper]
+    if air:
+        contact_uvh = uvh[at_paper].copy()
+        contact_uvh[:, 2] = 0.
+        contact_points = interpolate(xyz_grid, contact_uvh)
+    check_a6_footprint(xyz_grid[0], contact_points)
+    q=inverse(targets,interpolate(grid,uvh))
     if np.max(abs(np.diff(q,axis=0)))>12:
         raise ValueError('discontinuous joint solution; re-teach the grid')
     return q,uvh,np.array(marks),np.array(ids)

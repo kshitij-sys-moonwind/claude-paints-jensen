@@ -36,7 +36,9 @@ python -m portrait sim --plan out/ink/strokes.json --out out/ink/sim
 
 Inspect `out/ink/generated.png` for the model's interpretation and `out/ink/sim/portrait.png` for the simulated pen drawing. To reuse a generated PNG or a hand-drawn outline, run `python -m portrait sketch out/ink/generated.png --method line-art --out out/retraced`. This step runs locally and traces the center of each ink line.
 
-The tracer drops paths shorter than 1.5 mm on paper and simplifies the remaining lines. It orders the strokes by the distance the raised pen must travel. The planner fits the whole sketch inside the 136 × 108 mm teaching rectangle with at least 5 mm of margin on each side. It preserves the sketch's proportions and orientation. All generated strokes use the black marker.
+The final sheet is **portrait A6 (105 × 148 mm)**. Center it on the middle teaching cross, R2C2, with the short edge parallel to the top row. The planner fits the full image inside both the paper and the 136 × 108 mm teaching grid. It preserves the image proportions and allows a 5 mm margin around the ink from a 0.85 mm marker. The tracer drops paths shorter than 1.5 mm on paper, simplifies the remaining lines, and orders the black strokes by the distance the lifted pen must travel.
+
+`sim/portrait.png` shows the full A6 page and includes its print resolution. Select A6 portrait and print at actual size (100%). Existing image stroke plans can be fitted to A6 by running `python -m portrait sim --plan out/my-picture/strokes.json --out out/my-picture/sim`.
 
 For paper, install the hardware dependencies and teach the black pen on your board using the [hardware guide](docs/hardware.md). Use the **same stroke file** for rehearsal and drawing. With the `wrist_pen` profile taught, this command previews the first stroke's route offline.
 
@@ -61,7 +63,7 @@ cd claude-paints-jensen
 | --- | --- | --- |
 | Seeed Studio SO-ARM101 Pro assembled kit | The **follower** holds the marker. One powered, calibrated follower with a USB cable and base clamp is enough. | [Micro Center](https://www.microcenter.com/product/713942/so-arm101-pro-assembled-kit-lerobot-compatible-6dof-robotic-arm) |
 | Crayola broad-line markers, 12-count | Use **black, green, grey (Dolphin Gray), and orange**, one at a time. | [Amazon](https://www.amazon.com/dp/B003HGGPLW) |
-| White US Letter printer paper, 8½ × 11 inches | Use one sheet for the printed guide, one for the portrait, and a few for test marks. | [Amazon](https://www.amazon.com/dp/B01FV0F8H8) |
+| A6 drawing paper and a US Letter or A4 registration sheet | Use A6 for the portrait and scrap marks. Print the teaching grid at actual size on the larger sheet. | [Registration guide](docs/hardware.md#teach-the-writing-surface) |
 | ScotchBlue painter’s tape | Tape the sheet to a flat board and secure the marker to the fixed gripper jaw. | [Amazon](https://www.amazon.com/dp/B00004Z4DU) |
 | Logitech C920 USB webcam | Optional. It gives you a fixed overhead view for checking marks between passes. | [Amazon](https://www.amazon.com/dp/B006JH8T3S) |
 | NEEWER desk-clamp camera arm | Optional with the webcam. Choose a mount with a desk clamp and a ¼-inch screw for the C920. | [Amazon](https://www.amazon.com/dp/B0B4B314CG) |

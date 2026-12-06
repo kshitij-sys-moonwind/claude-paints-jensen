@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from portrait import hardware
 from portrait.__main__ import main
-from portrait.model import JOINTS
+from portrait.model import JOINTS, forward, inverse
 from portrait.path import SIZE, check_grid, selection, strokes, trajectory, virtual_grid
 from portrait.sim import run
 
@@ -86,12 +86,50 @@ class Reproduction(unittest.TestCase):
             plan = dict(version=1, image_size=[201, 101], strokes=[record])
             plan_file.write_text(json.dumps(plan))
             xy = strokes(plan_file)[0][2] * SIZE
-            np.testing.assert_allclose(xy, [[5, 22.5], [36.5, 22.5], [36.5, 54]])
+            np.testing.assert_allclose(xy, [[20.925, 30.4625], [44.4625, 30.4625], [44.4625, 54.]])
             for bad in ([[0, 0], [201, 50]], [[0, 0], [0, float('nan')]], [[0, 0]], [], [[0, 0], [0, 0]]):
                 with self.subTest(points=bad), self.assertRaises(ValueError):
                     record['points'] = bad
                     plan_file.write_text(json.dumps(plan))
                     strokes(plan_file)
+
+    def test_a6_fit_for_edge_to_edge_sketches(self):
+        paper_mm = np.array([105., 148.])
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            cases = [((501, 51), (94.15, 9.415)), ((51, 501), (9.715, 97.15)), ((201, 201), (94.15, 94.15))]
+            for (width, height), expected_span_mm in cases:
+                with self.subTest(size=(width, height)):
+                    corners = [[0, 0], [width-1, 0], [width-1, height-1], [0, height-1], [0, 0]]
+                    record = dict(color='black', label='frame', points=corners)
+                    plan_file = folder / 'strokes.json'
+                    plan_file.write_text(json.dumps(dict(version=1, image_size=[width, height], strokes=[record])))
+                    run(folder, plan_file)
+                    with np.load(folder / 'trajectory.npz') as replay:
+                        ink = np.flatnonzero(replay['drawing'])
+                        self.assertTrue(len(ink) and replay['contact'][ink].all())
+                        points = replay['paper_mm'][np.union1d(ink-1, ink)]
+                    lo, hi = points.min(axis=0), points.max(axis=0)
+                    np.testing.assert_allclose(lo + hi, paper_mm, atol=.001)
+                    np.testing.assert_allclose(hi-lo, expected_span_mm, atol=.001)
+                    self.assertTrue(np.all(np.minimum(lo, paper_mm-hi) >= 5 + .85/2 - .001))
+                    with Image.open(folder / 'portrait.png') as page:
+                        np.testing.assert_allclose(np.array(page.size) / page.info['dpi'] * 25.4, paper_mm, atol=.01)
+                        rows, cols = np.nonzero(np.asarray(page)[:, :, 0] < 128)
+                        border = min(rows.min(), cols.min(), page.height-1-rows.max(), page.width-1-cols.max())
+                        self.assertGreaterEqual(border, 34)  # 5 mm at 7 px/mm, allowing pixel rounding.
+
+    def test_wide_stroke_on_oversized_taught_grid_is_rejected(self):
+        grid = virtual_grid()
+        xyz = forward(grid.reshape(-1, 5)).reshape(2, 3, 3, 3)
+        center_y = xyz[0, 1, 1, 1]
+        xyz[..., 1] = center_y + 1.18 * (xyz[..., 1] - center_y)
+        stretched = inverse(xyz.reshape(-1, 3), grid.reshape(-1, 5)).reshape(grid.shape)
+        check_grid(stretched)
+        stroke = [('black', 'wide line', np.array([[.16, .5], [.84, .5]]))]
+        for air in (False, True):
+            with self.subTest(air=air), self.assertRaisesRegex(ValueError, 'A6 sheet edge'):
+                trajectory(stroke, stretched, air=air)
 
     def test_blank_photo_has_no_drawable_plan(self):
         with tempfile.TemporaryDirectory() as directory, chdir(directory):

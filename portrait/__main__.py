@@ -1,19 +1,24 @@
 import argparse
 from pathlib import Path
-from .path import COLORS
+from .path import A6_MM, COLORS, SIZE
 
 
 def template(path):
     dest=Path(path);dest.parent.mkdir(parents=True,exist_ok=True)
+    origin_x, origin_y = 80., 50.
+    sheet_x, sheet_y = (origin_x, origin_y) + (SIZE - A6_MM) / 2
     content=['<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">',
-             '<g font-family="sans-serif" fill="#222"><text x="80" y="33" font-size="5">SO-101 registration sheet</text>',
-             '<text x="80" y="40" font-size="3.3">Landscape A4 · print at 100% · verify 136 × 108 mm between outer crosses</text>']
+             '<g font-family="sans-serif" fill="#222"><text x="50" y="15" font-size="5">SO-101 registration sheet</text>',
+             '<text x="50" y="22" font-size="3.3">Landscape A4 · print at 100% · verify 136 × 108 mm between outer crosses</text>',
+             f'<rect x="{sheet_x:g}" y="{sheet_y:g}" width="{A6_MM[0]:g}" height="{A6_MM[1]:g}" '
+             'fill="none" stroke="#777" stroke-width=".25" stroke-dasharray="2 1"/>',
+             '<text x="80" y="188" font-size="3.5">Align the edges of the portrait A6 sheet with the dashed outline.</text>']
     for r in range(3):
         for c in range(3):
-            x,y=80+c*68,50+r*54
+            x,y=origin_x+c*SIZE[0]/2,origin_y+r*SIZE[1]/2
             content.append(f'<path d="M{x-3} {y}h6 M{x} {y-3}v6" stroke="black" stroke-width=".24"/>')
             content.append(f'<text x="{x+3.5}" y="{y-2}" font-size="3">R{r+1}C{c+1}</text>')
-    dest.write_text('\n'.join([*content,'</g></svg>'])+'\n');print(dest)
+    dest.write_text('\n'.join([*content,'</g></svg>'])+'\n', encoding='utf-8');print(dest)
 
 
 def main():

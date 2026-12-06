@@ -7,7 +7,7 @@ import mujoco
 import numpy as np
 from PIL import Image,ImageDraw
 from .model import BASE, ORIGINS, JOINTS, LIMITS, TIP, forward
-from .path import SIZE, strokes, virtual_grid, trajectory
+from .path import A6_MM, PEN_WIDTH_MM, VIRTUAL_CENTER_MM, strokes, virtual_grid, trajectory
 
 INK={'black':'#242423','green':'#45a35a','gray':'#888885','orange':'#de752a'}
 
@@ -20,8 +20,11 @@ def scene():
     root=Element('mujoco',model='SO-101 marker')
     SubElement(root,'compiler',angle='degree')
     world=SubElement(root,'worldbody')
-    SubElement(world,'geom',name='paper',type='box',size='.054 .068 .0005',
-               pos='.285 -.018 -.0225',contype='1',conaffinity='2')
+    # World X runs along the height of the sheet, Y along its width.
+    half_size_m = np.r_[A6_MM[::-1], 1.] / 2000
+    paper_center_m = (VIRTUAL_CENTER_MM - [0, 0, .5]) / 1000
+    SubElement(world,'geom',name='paper',type='box',size=numbers(half_size_m),
+               pos=numbers(paper_center_m),contype='1',conaffinity='2')
     body=world
     for i,(name,matrix) in enumerate(zip(JOINTS,BASE)):
         quat=np.empty(4)
@@ -54,34 +57,35 @@ def run(directory,plan_path=None):
     residual=np.linalg.norm(forward(q)-tip,axis=1)
     if np.any(mark & ~contact) or residual.max()>.01:
         raise ValueError('MuJoCo contact or forward kinematics disagrees with the plan')
-    # World millimetres to the printed working rectangle, with the far edge at the top.
-    xy=np.column_stack([50-tip[:,1],339-tip[:,0]])
-    scale=7; pad=18
-    im=Image.new('RGB',tuple((SIZE*scale+2*pad).astype(int)),'#faf9f5')
+    # Paper coordinates start at the top-left corner of the A6 sheet.
+    xy = A6_MM / 2 + (VIRTUAL_CENTER_MM[:2] - tip[:, :2])[:, ::-1]
+    scale=7  # pixels per millimetre
+    im=Image.new('RGB',tuple((A6_MM*scale).astype(int)),'#faf9f5')
     draw=ImageDraw.Draw(im)
-    points=(xy*scale+pad).round().astype(int)
+    points=(xy*scale).round().astype(int)
     for i in np.flatnonzero(mark & contact):
-        draw.line([tuple(points[i-1]),tuple(points[i])],INK[plan[ids[i]][0]],width=6)
-    im.save(out/'portrait.png')
+        draw.line([tuple(points[i-1]),tuple(points[i])],INK[plan[ids[i]][0]],width=round(PEN_WIDTH_MM*scale))
+    im.save(out/'portrait.png', dpi=(scale*25.4, scale*25.4))
     drawing_wall_seconds = perf_counter() - started
     np.savez_compressed(out/'trajectory.npz',joint_degrees=q,paper_mm=xy,tip_mm=tip,contact=contact,
                         drawing=mark,stroke=ids)
     (out/'so101.xml').write_text(xml+'\n')
-    stats={'strokes':len(plan),'per_colour':{c:sum(s[0]==c for s in plan) for c in INK},
+    stats={'paper_size_mm':A6_MM.tolist(),'strokes':len(plan),'per_colour':{c:sum(s[0]==c for s in plan) for c in INK},
            'joint_poses':len(q),'confirmed_ink_segments':int((mark&contact).sum()),
            'wall_seconds_plan_to_drawing_png':drawing_wall_seconds,
            'max_model_disagreement_mm':float(residual.max())}
     (out/'report.json').write_text(json.dumps(stats,indent=2)+'\n')
     # A GIF uses the simulated nib path for ink and the five simulated joint angles for the side view.
-    board=Image.new('RGB',(300,252),'#faf9f5')
+    board=Image.new('RGB',tuple((A6_MM*2).astype(int)),'#faf9f5')
     pen=ImageDraw.Draw(board); snapshots=[]; anchors=set(np.linspace(0,len(q)-1,90,dtype=int))
     chain=forward(q,links=True)
     for i in range(len(q)):
         if mark[i] and contact[i]:
-            seg=(xy[i-1:i+1]*2+12).round().astype(int)
-            pen.line([tuple(seg[0]),tuple(seg[1])],INK[plan[ids[i]][0]],width=2)
+            seg=(xy[i-1:i+1]*2).round().astype(int)
+            pen.line([tuple(seg[0]),tuple(seg[1])],INK[plan[ids[i]][0]],width=round(PEN_WIDTH_MM*2))
         if i not in anchors: continue
-        frame=Image.new('RGB',(600,252),'#ebeae6');frame.paste(board)
+        frame=Image.new('RGB',(600,board.height+24),'#ebeae6')
+        frame.paste(board,((300-board.width)//2,12))
         side=ImageDraw.Draw(frame);side.text((319,12),'SO-101  /  side view',fill='#262627')
         side.line((305,200,596,200),fill='#c6beb2',width=2)
         links=[(int(312+x*.68),int(186-z*.68)) for x,_,z in chain[i]]
